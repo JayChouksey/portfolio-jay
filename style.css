@@ -41,3 +41,16 @@ h2{font-size:clamp(2rem,6vw,3.5rem);line-height:1.1}
 .close{position:fixed;top:12px;right:12px}
 @media (max-width:600px){#hud{gap:4px 12px;padding:6px 10px}.stat small{font-size:.6rem}.stat b{font-size:.95rem}.actions{margin-left:0;width:100%;gap:6px}.actions .btn{font-size:.72rem;padding:5px 8px}}
 #start{background:rgba(11,16,32,.72)}
+.btn:disabled{opacity:.6;cursor:wait}
+.meter{display:block;width:110px;height:12px;margin-top:6px;background:#0006;border:1px solid var(--line)}
+.meter i{display:block;height:100%;width:0;background:linear-gradient(90deg,#2a7bff,#4fe8ff)}
+#pads{position:fixed;left:16px;right:16px;bottom:20px;display:flex;justify-content:space-between;pointer-events:none}
+#pads .btn{pointer-events:auto;width:96px;height:72px;font-size:1.2rem;opacity:.85;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#pads small{display:block;font-size:.65rem;opacity:.7}
+#speedLines{position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity .25s;
+  background:repeating-conic-gradient(from 0deg at 50% 46%,transparent 0 4deg,#ffffff38 4.3deg,transparent 4.6deg 9deg);
+  -webkit-mask-image:radial-gradient(circle at 50% 46%,transparent 30%,#000 75%);mask-image:radial-gradient(circle at 50% 46%,transparent 30%,#000 75%)}
+#speedLines.on{opacity:1}
+#start{background:rgba(11,16,32,.55)}
+@media (max-width:600px){.meter{width:70px;height:9px}}
+@media (prefers-reduced-motion:reduce){#speedLines{display:none}}

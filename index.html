@@ -16,12 +16,19 @@
   <div class="stat"><small>Altitude</small><b id="hudAlt"></b></div>
   <div class="stat"><small>Score</small><b id="hudScore">0</b></div>
   <div class="stat"><small>Collected</small><b id="hudUnlocked"></b></div>
+  <div class="stat"><small>Nitro</small><span class="meter"><i id="nitroFill"></i></span></div>
   <div class="actions">
     <button id="pauseBtn" class="btn small">Pause (Esc)</button>
     <button id="soundBtn" class="btn small">Sound: on</button>
     <button class="btn small accent" data-open-dossier>View resume</button>
   </div>
 </header>
+
+<div id="speedLines" aria-hidden="true"></div>
+<div id="pads" hidden>
+  <button id="jumpPad" class="btn">Jump<small>Space</small></button>
+  <button id="nitroPad" class="btn accent">Nitro<small>Hold ↑</small></button>
+</div>
 
 <div id="feed" role="status" aria-live="polite"></div>
 
@@ -30,9 +37,9 @@
   <h1>STACK<span>RIDER</span></h1>
   <p class="who">Jay Chouksey <em>Java Backend Developer · 2+ years</em></p>
   <p class="how">Ride through Ladakh and collect my skills, experience and projects from the road milestones. Dodge the yaks, rocks and trucks.</p>
-  <p class="how"><b>← →</b> steer · <b>↑</b> boost · <b>↓</b> brake · on a phone, hold the left or right side</p>
+  <p class="how"><b>← →</b> steer · <b>Space</b> jump · <b>↑</b> nitro · <b>↓</b> brake · on a phone, hold a side to steer and use the buttons</p>
   <div class="row">
-    <button id="playBtn" class="btn big accent">Start ride</button>
+    <button id="playBtn" class="btn big accent" disabled>Loading…</button>
     <button class="btn big" data-open-dossier>View resume</button>
   </div>
 </main>
