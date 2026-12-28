@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jay Chouksey · Java Backend Developer</title>
+<meta name="description" content="Play STACK STRIKE and unlock Jay Chouksey's skills, experience and projects.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="arena" aria-label="Shooting range. Click or tap targets to unlock portfolio entries. Use View resume to read everything without playing."></canvas>
+
+<header id="hud" hidden>
+  <div class="stat"><small>Round</small><b id="hudRound"></b></div>
+  <div class="stat"><small>Score</small><b id="hudScore">0</b></div>
+  <div class="stat"><small>Unlocked</small><b id="hudUnlocked"></b></div>
+  <div class="stat"><small>Ammo</small><b id="hudAmmo"></b></div>
+  <div class="actions">
+    <button id="reloadBtn" class="btn small">Reload (R)</button>
+    <button id="soundBtn" class="btn small">Sound: on</button>
+    <button class="btn small accent" data-open-dossier>View resume</button>
+  </div>
+</header>
+
+<div id="feed" role="status" aria-live="polite"></div>
+
+<main id="start" class="screen">
+  <p class="kicker">Pune, India · Operative file</p>
+  <h1>STACK<span>STRIKE</span></h1>
+  <p class="who">Jay Chouksey <em>Java Backend Developer · 2+ years</em></p>
+  <p class="how">Shoot the targets to unlock my skills, experience, projects and certification. Click or tap to fire.</p>
+  <div class="row">
+    <button id="playBtn" class="btn big accent">Play</button>
+    <button class="btn big" data-open-dossier>View resume</button>
+  </div>
+</main>
+
+<section id="debrief" class="screen" hidden>
+  <p class="kicker" id="debriefKicker"></p>
+  <h2 id="debriefTitle"></h2>
+  <div class="cards" id="debriefCards"></div>
+  <div class="row" id="debriefActions"></div>
+</section>
+
+<section id="dossier" class="screen" hidden role="dialog" aria-modal="true" aria-labelledby="dossierTitle">
+  <button id="closeDossier" class="btn small close">Close ✕</button>
+  <h2 id="dossierTitle">Jay Chouksey</h2>
+  <p class="kicker">Java Backend Developer · Pune, India</p>
+  <p id="summary" class="summary"></p>
+  <div class="row" data-contacts></div>
+  <div id="dossierBody"></div>
+</section>
+
+<script src="data.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
