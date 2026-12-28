@@ -1,5 +1,6 @@
 // 3D view of the ride. game.js owns the rules; this file only draws them.
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js";
+import { paintBackdrop, hash, noise, fbm } from "./backdrop.js";
 
 const HALF = 5.5;            // half road width, metres
 const STEP = 4, SLICES = 62; // road and terrain resolution
@@ -10,16 +11,6 @@ const THEMES = [
   { sky: [0x4d86c4, 0xf1d9ae], rock: 0x96704f, snowLine: 0.82, ground: 0xd8b276, cliff: 0x96704e, shoulder: 0xbd9a68, sun: 0xffe2b0, animal: "camel" },
   { sky: [0x26245a, 0xf29a66], rock: 0x7d5468, snowLine: 0.66, ground: 0xa5826a, cliff: 0x705350, shoulder: 0x8a715f, sun: 0xffb27a, animal: "yak", lake: true }
 ];
-
-// Repeatable value noise so the land scrolls instead of shimmering.
-const hash = (x, y) => { const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); };
-function noise(x, y) {
-  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
-  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
-  const a = hash(xi, yi), b = hash(xi + 1, yi), c = hash(xi, yi + 1), d = hash(xi + 1, yi + 1);
-  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
-}
-const fbm = (x, y) => noise(x, y) * 0.6 + noise(x * 2.3, y * 2.3) * 0.28 + noise(x * 5.1, y * 5.1) * 0.12;
 
 function canvasTexture(w, h, draw) {
   const c = document.createElement("canvas");
@@ -49,9 +40,9 @@ function noiseMap(size, grains) {
 }
 const materials = new Map();
 function mat(color, rough = 0.85, metal = 0, extra) {
-  if (extra) return new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...extra });
+  if (extra) return new THREE.MeshLambertMaterial({ color, ...extra });
   const key = `${color}-${rough}-${metal}`;
-  if (!materials.has(key)) materials.set(key, new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal }));
+  if (!materials.has(key)) materials.set(key, new THREE.MeshLambertMaterial({ color }));
   return materials.get(key);
 }
 function mesh(geometry, material, x = 0, y = 0, z = 0, parent) {
@@ -96,6 +87,36 @@ function soft(g, material, w, h, d, x, y, z, r = 0.04) {
   const geo = new THREE.ExtrudeGeometry(shape, { depth: d - r, bevelThickness: r / 2, bevelSize: r / 3, bevelSegments: 4, curveSegments: 6 });
   geo.center();
   return mesh(geo, material, x, y, z, g);
+}
+
+// Combine the fixed parts of a model so each material costs a single draw call.
+function bake(group) {
+  const buckets = new Map();
+  for (const m of [...group.children]) {
+    if (!m.isMesh || m.isInstancedMesh || Array.isArray(m.material) || m.userData.keep || m.userData.flag !== undefined) continue;
+    m.updateMatrix();
+    const geo = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+    geo.applyMatrix4(m.matrix);
+    if (!buckets.has(m.material)) buckets.set(m.material, { parts: [], cast: m.castShadow });
+    buckets.get(m.material).parts.push(geo);
+    group.remove(m);
+  }
+  for (const [material, { parts, cast }] of buckets) {
+    const merged = new THREE.BufferGeometry();
+    for (const [name, size] of [["position", 3], ["normal", 3], ["uv", 2]]) {
+      const data = new Float32Array(parts.reduce((n, g) => n + g.attributes.position.count * size, 0));
+      let at = 0;
+      for (const g of parts) {
+        if (g.attributes[name]) data.set(g.attributes[name].array, at);
+        at += g.attributes.position.count * size;
+      }
+      merged.setAttribute(name, new THREE.BufferAttribute(data, size));
+    }
+    const m = new THREE.Mesh(merged, material);
+    m.castShadow = cast;
+    group.add(m);
+  }
+  return group;
 }
 
 function buildBike() {
@@ -234,6 +255,9 @@ function buildBike() {
     -0.27, 0.475, 1.7, lean);
   flame.rotation.x = Math.PI / 2;
   flame.castShadow = false;
+  flame.userData.keep = true;
+  wheels.forEach(bake);
+  bake(lean);
   return { root, lean, wheels, flames: [flame] };
 }
 
@@ -321,7 +345,8 @@ function milestone(tag) {
   });
   mesh(new THREE.PlaneGeometry(1.42, 0.71), new THREE.MeshBasicMaterial({ map: face }), 0, 1.15, 0.24, g);
   const ring = mesh(new THREE.TorusGeometry(1.35, 0.05, 8, 40), new THREE.MeshBasicMaterial({ color: 0xffe27a, transparent: true, opacity: 0.8 }), 0, 1.3, 0, g);
-  g.userData.ring = ring;
+  ring.name = "ring";
+  ring.userData.keep = true;
   return g;
 }
 function flagPole() {
@@ -345,7 +370,7 @@ function chorten() {
 export function createScene(canvas, curveAt, stripLead) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 1500);
@@ -359,7 +384,7 @@ export function createScene(canvas, curveAt, stripLead) {
   });
   scene.add(new THREE.Mesh(new THREE.SphereGeometry(900, 32, 16), skyMat));
 
-  const hemi = new THREE.HemisphereLight(0xdcebff, 0x6b5a48, 0.7);
+  const hemi = new THREE.HemisphereLight(0xdcebff, 0x6b5a48, 1.25);
   const sun = new THREE.DirectionalLight(0xffffff, 2.6);
   sun.castShadow = true;
   sun.shadow.mapSize.set(1024, 1024);
@@ -377,25 +402,15 @@ export function createScene(canvas, curveAt, stripLead) {
   let envTarget = null;
 
   // Open ground beyond the road strips, out to the foot of the ranges.
-  const plain = new THREE.Mesh(new THREE.PlaneGeometry(2400, 900), new THREE.MeshStandardMaterial({ roughness: 1 }));
+  const plain = new THREE.Mesh(new THREE.PlaneGeometry(2400, 900), new THREE.MeshLambertMaterial());
   plain.rotation.x = -Math.PI / 2; plain.position.set(0, -9, -520);
   scene.add(plain);
 
-  const puff = canvasTexture(512, 256, (g, w, h) => {
-    for (let i = 0; i < 90; i++) {
-      const x = w * (0.15 + Math.random() * 0.7), y = h * (0.62 - Math.random() * 0.3 * Math.sin(x / w * Math.PI)), r = 18 + Math.random() * 46;
-      const grad = g.createRadialGradient(x, y, 0, x, y, r);
-      grad.addColorStop(0, "rgba(255,255,255,0.32)"); grad.addColorStop(1, "rgba(255,255,255,0)");
-      g.fillStyle = grad; g.fillRect(x - r, y - r, r * 2, r * 2);
-    }
-  });
-  const cloudMat = new THREE.SpriteMaterial({ map: puff, transparent: true, depthWrite: false, fog: false });
-  for (let i = 0; i < 9; i++) {
-    const c = new THREE.Sprite(cloudMat);
-    c.position.set(-640 + i * 160 + hash(i, 1) * 90, 170 + hash(i, 2) * 130, -760);
-    c.scale.set(190 + hash(i, 3) * 170, 70 + hash(i, 4) * 40, 1);
-    scene.add(c);
-  }
+  const backdrop = new THREE.Mesh(new THREE.PlaneGeometry(2800, 410),
+    new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, fog: false, toneMapped: false }));
+  backdrop.position.set(0, 186, -640);
+  scene.add(backdrop);
+  const paintings = new Map();
 
   /* ribbons: meshes rebuilt each frame so they follow the bends */
   function ribbon(columns, material) {
@@ -411,7 +426,7 @@ export function createScene(canvas, curveAt, stripLead) {
     const m = new THREE.Mesh(geo, material);
     m.frustumCulled = false; m.receiveShadow = true;
     scene.add(m);
-    return { geo, columns };
+    return { geo, columns, rows: new Map() };
   }
 
   const asphalt = canvasTexture(512, 512, (g, w, h) => {
@@ -427,10 +442,8 @@ export function createScene(canvas, curveAt, stripLead) {
   });
   asphalt.wrapS = asphalt.wrapT = grit.wrapS = grit.wrapT = THREE.RepeatWrapping;
 
-  const relief = noiseMap(256, 7000);
-  const surface = (map, bumpScale = 1.4) => new THREE.MeshStandardMaterial({ map, bumpMap: relief, bumpScale, roughness: 0.93, vertexColors: true, side: THREE.DoubleSide });
-  const roadMat = surface(asphalt, 0.6);
-  roadMat.envMapIntensity = 0.15;
+  const surface = map => new THREE.MeshLambertMaterial({ map, vertexColors: true, side: THREE.DoubleSide });
+  const roadMat = surface(asphalt);
   roadMat.color.set(0xfff1e0);
   const road = ribbon([-HALF, 0, HALF], roadMat);
   const shoulderMat = surface(grit), groundMat = surface(grit);
@@ -441,53 +454,6 @@ export function createScene(canvas, curveAt, stripLead) {
   ];
   const water = ribbon([13, 40, 90, 260], new THREE.MeshStandardMaterial({ color: 0x1596ae, roughness: 0.12, metalness: 0.55, side: THREE.DoubleSide }));
   const waterMesh = scene.children[scene.children.length - 1];
-
-  /* distant ranges: real 3D ridges with snow settling on the gentler slopes */
-  const ranges = [];
-  [[-250, 36, 0], [-370, 88, 1], [-520, 160, 2]].forEach(([z, height, layer]) => {
-    const geo = new THREE.PlaneGeometry(2000, 180, 280, 28);
-    geo.rotateX(-Math.PI / 2);
-    geo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count * 3), 3));
-    const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.98, envMapIntensity: 0.4 }));
-    m.position.z = z - 90;
-    scene.add(m);
-    ranges.push({ m, height, layer });
-  });
-  // Folded noise gives sharp crests and gullies.
-  function ridged(x, y) {
-    let sum = 0, amp = 0.55, f = 1;
-    for (let i = 0; i < 5; i++) {
-      const n = 1 - Math.abs(noise(x * f, y * f) * 2 - 1);
-      sum += n * n * amp;
-      amp *= 0.5; f *= 2.15;
-    }
-    return sum;
-  }
-  function shapeRanges(theme) {
-    const rockColor = new THREE.Color(theme.rock), dark = rockColor.clone().multiplyScalar(0.62);
-    const snow = new THREE.Color(0xf2f6fc), c = new THREE.Color();
-    for (const { m, height, layer } of ranges) {
-      const p = m.geometry.attributes.position, col = m.geometry.attributes.color;
-      for (let i = 0; i < p.count; i++) {
-        const x = p.getX(i), u = (p.getZ(i) + 90) / 180;
-        const envelope = Math.sin(Math.min(1, Math.max(0, 1 - Math.abs(u - 0.5) * 2)) * Math.PI / 2);
-        const peak = 0.35 + 1.1 * fbm(x / 210 + layer * 5, layer * 3.1);
-        p.setY(i, height * envelope * (peak * 0.55 + ridged(x / 95 + layer * 11, p.getZ(i) / 80) * 0.75) - 9);
-      }
-      p.needsUpdate = true;
-      m.geometry.computeVertexNormals();
-      const normal = m.geometry.attributes.normal;
-      for (let i = 0; i < p.count; i++) {
-        const x = p.getX(i), y = p.getY(i), z = p.getZ(i), flat = normal.getY(i);
-        c.copy(dark).lerp(rockColor, noise(x / 17, y / 5 + z / 30));       // strata
-        const line = height * theme.snowLine + (fbm(x / 22, z / 22) - 0.5) * height * 0.45;
-        const cover = Math.min(1, Math.max(0, (y - line) / (height * 0.12))) * Math.min(1, Math.max(0, (flat - 0.38) * 4));
-        c.lerp(snow, cover);
-        col.setXYZ(i, c.r, c.g, c.b);
-      }
-      col.needsUpdate = true;
-    }
-  }
 
   /* roadside stones */
   const stones = new THREE.InstancedMesh(lumpyRock(0.6).geometry, mat(0x8a8078, 1, 0, { flatShading: true }), 150);
@@ -514,16 +480,22 @@ export function createScene(canvas, curveAt, stripLead) {
   const live = new Map();
   let drift = 0;
 
-  // Free the buffers of anything that has left the road.
-  function discard(group) {
-    scene.remove(group);
-    group.traverse(o => {
-      o.geometry?.dispose();
-      for (const material of [o.material].flat()) {
-        const map = material?.map;
-        if (map && map !== truckArt && map !== stripes) { map.dispose(); material.dispose(); }
-      }
-    });
+  const builders = { truck, rock, ramp, yak, camel }, models = new Map();
+  function model(o) {
+    const key = o.item ? "milestone:" + o.item.tag : o.kind;
+    if (!models.has(key)) models.set(key, bake(o.item ? milestone(o.item.tag) : builders[o.kind]()));
+    return models.get(key).clone();
+  }
+
+  // Painting a landscape takes about a second, so it can be done ahead of time.
+  function prepare(i) {
+    if (!paintings.has(i)) {
+      const painting = new THREE.CanvasTexture(paintBackdrop(THEMES[i]));
+      painting.colorSpace = THREE.SRGBColorSpace;
+      renderer.initTexture(painting);
+      paintings.set(i, painting);
+    }
+    return paintings.get(i);
   }
 
   function stage(i) {
@@ -541,19 +513,22 @@ export function createScene(canvas, curveAt, stripLead) {
     envTarget = pmrem.fromScene(envScene, 0.02);
     scene.environment = envTarget.texture;
     waterMesh.visible = !!theme.lake;
-    shapeRanges(theme);
-    for (const m of live.values()) discard(m);
+    backdrop.material.map = prepare(i);
+    backdrop.material.needsUpdate = true;
+    for (const r of [road, ...shoulders, ...land, water]) r.rows.clear();
+    drift = 0;
+    for (const m of live.values()) scene.remove(m);
     live.clear();
   }
 
-  let ratio = Math.min(devicePixelRatio || 1, 1.25), slow = 0, average = 1 / 60, ridden = 0;
+  let ratio = Math.min(devicePixelRatio || 1, 1), slow = 0, average = 1 / 60, ridden = 0;
   function adapt(dt) {
     if (!dt || (ridden += dt) < 4) return; // ignore the warm-up
     average += (dt - average) * 0.05;
     slow = average > 1 / 34 ? slow + dt : 0;
     if (slow < 2.5) return;
     slow = 0; average = 1 / 60;
-    if (ratio > 0.8) { ratio = Math.max(0.8, ratio - 0.35); renderer.setPixelRatio(ratio); }
+    if (ratio > 0.7) { ratio = Math.max(0.7, ratio - 0.15); renderer.setPixelRatio(ratio); }
   }
 
   function resize(w, h) {
@@ -583,15 +558,25 @@ export function createScene(canvas, curveAt, stripLead) {
     };
 
     const fill = (r, height, shade, uScale, vScale) => {
-      const p = r.geo.attributes.position, uv = r.geo.attributes.uv, col = r.geo.attributes.color;
+      const p = r.geo.attributes.position, uv = r.geo.attributes.uv, col = r.geo.attributes.color, cols = r.columns.length;
+      r.rows.delete(base - STEP);
       for (let row = 0; row < SLICES; row++) {
         const d = base + row * STEP, dz = d - travelled, mid = centre(dz);
-        r.columns.forEach((x, c) => {
-          const i = row * r.columns.length + c;
-          p.setXYZ(i, mid + x, height(x, d), -dz);
-          uv.setXY(i, uScale ? x / uScale : c / (r.columns.length - 1), d / vScale);
-          if (shade) { const t = shade(x, d); col.setXYZ(i, t.r, t.g, t.b); }
-        });
+        let saved = r.rows.get(d);
+        if (!saved) {
+          saved = new Float32Array(cols * 4);
+          r.columns.forEach((x, c) => {
+            const t = shade?.(x, d);
+            saved.set([height(x, d), t ? t.r : 1, t ? t.g : 1, t ? t.b : 1], c * 4);
+          });
+          r.rows.set(d, saved);
+        }
+        for (let c = 0; c < cols; c++) {
+          const i = row * cols + c, x = r.columns[c];
+          p.setXYZ(i, mid + x, saved[c * 4], -dz);
+          uv.setXY(i, uScale ? x / uScale : c / (cols - 1), d / vScale);
+          col.setXYZ(i, saved[c * 4 + 1], saved[c * 4 + 2], saved[c * 4 + 3]);
+        }
       }
       p.needsUpdate = uv.needsUpdate = col.needsUpdate = true;
       r.geo.computeVertexNormals();
@@ -637,20 +622,21 @@ export function createScene(canvas, curveAt, stripLead) {
 
     // Milestones, traffic, animals and ramps.
     const wanted = new Set([...s.items, ...s.obstacles]);
-    for (const [o, m] of live) if (!wanted.has(o)) { discard(m); live.delete(o); }
+    for (const [o, m] of live) if (!wanted.has(o)) { scene.remove(m); live.delete(o); }
     for (const o of wanted) {
       const dz = (o.d - s.pos - stripLead) / 100;
       let m = live.get(o);
       if (dz < -7 || dz > 220) { if (m) m.visible = false; continue; }
       if (!m) {
-        m = o.item ? milestone(o.item.tag) : ({ truck, rock, ramp, yak, camel })[o.kind]();
+        m = model(o);
         if (o.kind === "yak" || o.kind === "camel") m.rotation.y = o.x > 0 ? Math.PI : 0;
         scene.add(m);
         live.set(o, m);
       }
       m.visible = true;
       m.position.set(centre(dz) + o.x * HALF, 0, -dz);
-      if (m.userData.ring) m.userData.ring.rotation.y = time / 350;
+      const ring = o.item && m.getObjectByName("ring");
+      if (ring) ring.rotation.y = time / 350;
     }
 
     // Bike, flames and dust.
@@ -676,7 +662,7 @@ export function createScene(canvas, curveAt, stripLead) {
     p.needsUpdate = true;
 
     drift += curveAt(s.pos) * s.speed * dt * 0.00012;
-    for (const { m, layer } of ranges) m.position.x = -Math.sin(drift / 9) * (40 + layer * 25) - x * (0.3 + layer * 0.2);
+    backdrop.position.x = -Math.sin(drift / 9) * 90 + x * 0.6;
 
     // Chase camera.
     const fov = (s.boosting && !calm ? 82 : 62) + (camera.aspect < 0.8 ? 10 : 0);
@@ -693,9 +679,10 @@ export function createScene(canvas, curveAt, stripLead) {
 
   stage(0);
   // Build the shaders up front so the first seconds of the ride don't stutter.
-  const warm = [yak(), camel(), truck(), rock(), ramp(), milestone("READY")];
+  const warm = [...Object.keys(builders).map(kind => model({ kind })), model({ item: { tag: "READY" } })];
   scene.add(...warm);
   renderer.compile(scene, camera);
-  warm.forEach(discard);
-  return { stage, resize, render };
+  scene.remove(...warm);
+
+  return { stage, prepare, resize, render };
 }

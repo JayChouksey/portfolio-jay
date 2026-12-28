@@ -200,13 +200,19 @@
   }
 
   /* ---------- flow ---------- */
+  // Only touch the page when a value changes; rewriting it every frame causes stutter.
+  const shown = {};
+  function show(id, value) {
+    if (shown[id] !== value) $(id).textContent = shown[id] = value;
+  }
   function hud() {
-    $("hudStage").textContent = `${state.stage + 1}/${STAGES.length} ${STAGES[state.stage].place}`;
-    $("hudSpeed").textContent = `${Math.round(state.speed / 45)} km/h`;
-    $("hudAlt").textContent = `${STAGES[state.stage].alt.toLocaleString()} m`;
-    $("hudScore").textContent = state.score;
-    $("hudUnlocked").textContent = `${state.unlocked.size}/${total}`;
-    $("nitroFill").style.width = state.nitro + "%";
+    show("hudStage", `${state.stage + 1}/${STAGES.length} ${STAGES[state.stage].place}`);
+    show("hudSpeed", `${Math.round(state.speed / 45)} km/h`);
+    show("hudAlt", `${STAGES[state.stage].alt.toLocaleString()} m`);
+    show("hudScore", String(state.score));
+    show("hudUnlocked", `${state.unlocked.size}/${total}`);
+    const fuel = Math.round(state.nitro) + "%";
+    if (shown.nitro !== fuel) $("nitroFill").style.width = shown.nitro = fuel;
     $("speedLines").classList.toggle("on", state.boosting);
   }
 
@@ -239,6 +245,8 @@
     $("debriefActions").replaceChildren(next, ...(final ? contacts() : []));
     $("debrief").scrollTop = 0;
     next.focus({ preventScroll: true });
+    // Paint the next landscape while the visitor reads this card.
+    if (!final) setTimeout(() => view.prepare(i + 1), 150);
   }
 
   function setPaused(paused) {
@@ -265,7 +273,7 @@
   }
 
   function frame(time) {
-    const dt = Math.min(0.05, (time - last) / 1000 || 0);
+    const dt = Math.max(0, Math.min(0.05, (time - last) / 1000 || 0));
     last = time;
     if (state.riding) update(dt);
     engineSound();
