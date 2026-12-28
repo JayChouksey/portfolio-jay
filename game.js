@@ -96,7 +96,7 @@
       const kind = pick(["rock", "truck", STAGES[state.stage].animal, "ramp", "ramp"]);
       state.obstacles.push({ kind, d, x: pick([-0.6, 0, 0.6]), hit: false });
     }
-    state.obstacles = state.obstacles.filter(o => o.d > state.pos);
+    state.obstacles = state.obstacles.filter(o => o.d > state.pos && !o.hit);
   }
 
   function startStage(i) {
@@ -153,7 +153,7 @@
 
     const before = state.pos;
     state.pos += state.speed * dt;
-    for (const o of state.obstacles) if (o.kind === "truck") o.d += 1500 * dt;
+    for (const o of state.obstacles) if (o.kind === "truck") o.d += 900 * dt;
     const crossed = o => o.d - before > PZ && o.d - state.pos <= PZ;
 
     for (const o of state.obstacles) {
