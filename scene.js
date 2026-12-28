@@ -5,10 +5,10 @@ const HALF = 5.5;            // half road width, metres
 const STEP = 4, SLICES = 62; // road and terrain resolution
 
 const THEMES = [
-  { sky: [0x2f6db5, 0xcfe4f4], rock: 0x66758a, snowLine: 0.45, ground: 0xdde5ec, shoulder: 0xc9c4bb, sun: 0xfff4e0, animal: "yak" },
-  { sky: [0x0f2a66, 0x9cc6ee], rock: 0x6a5c66, snowLine: 0.55, ground: 0xa38b6d, shoulder: 0x8d7c68, sun: 0xffffff, animal: "yak" },
-  { sky: [0x4d86c4, 0xf1d9ae], rock: 0x96704f, snowLine: 0.82, ground: 0xd2ab6e, shoulder: 0xbd9a68, sun: 0xffe2b0, animal: "camel" },
-  { sky: [0x26245a, 0xf29a66], rock: 0x7d5468, snowLine: 0.66, ground: 0x9c7c68, shoulder: 0x8a715f, sun: 0xffb27a, animal: "yak", lake: true }
+  { sky: [0x2f6db5, 0xcfe4f4], rock: 0x66758a, snowLine: 0.45, ground: 0xe4ebf2, cliff: 0x78716c, shoulder: 0xc9c4bb, sun: 0xfff4e0, animal: "yak" },
+  { sky: [0x0f2a66, 0x9cc6ee], rock: 0x6a5c66, snowLine: 0.55, ground: 0xa68a69, cliff: 0x6e5a50, shoulder: 0x8d7c68, sun: 0xffffff, animal: "yak" },
+  { sky: [0x4d86c4, 0xf1d9ae], rock: 0x96704f, snowLine: 0.82, ground: 0xd8b276, cliff: 0x96704e, shoulder: 0xbd9a68, sun: 0xffe2b0, animal: "camel" },
+  { sky: [0x26245a, 0xf29a66], rock: 0x7d5468, snowLine: 0.66, ground: 0xa5826a, cliff: 0x705350, shoulder: 0x8a715f, sun: 0xffb27a, animal: "yak", lake: true }
 ];
 
 // Repeatable value noise so the land scrolls instead of shimmering.
@@ -37,6 +37,16 @@ function speckle(g, w, h, n, shades) {
   }
 }
 
+// Grey speckle used as a bump map so surfaces catch the light.
+function noiseMap(size, grains) {
+  const t = canvasTexture(size, size, (g, w, h) => {
+    g.fillStyle = "#808080"; g.fillRect(0, 0, w, h);
+    speckle(g, w, h, grains, ["#404040", "#c0c0c0", "#606060", "#a0a0a0"]);
+  });
+  t.colorSpace = THREE.NoColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
 const materials = new Map();
 function mat(color, rough = 0.85, metal = 0, extra) {
   if (extra) return new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...extra });
@@ -62,64 +72,169 @@ function rod(g, color, a, b, r, rough, metal) {
   return m;
 }
 
+// A tube bent through the given points: frame rails, exhaust, handlebars.
+function tube(g, material, points, r) {
+  const curve = new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p)));
+  return mesh(new THREE.TubeGeometry(curve, 32, r, 12), material, 0, 0, 0, g);
+}
+// A tapered limb with rounded joints.
+function limb(g, material, a, b, r1, r2) {
+  const from = new THREE.Vector3(...a), to = new THREE.Vector3(...b), dir = to.clone().sub(from);
+  const m = mesh(new THREE.CylinderGeometry(r2, r1, dir.length(), 18, 1, true), material, 0, 0, 0, g);
+  m.position.copy(from).addScaledVector(dir, 0.5);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+  mesh(new THREE.SphereGeometry(r1, 16, 12), material, ...a, g);
+  mesh(new THREE.SphereGeometry(r2, 16, 12), material, ...b, g);
+}
+// A box with soft edges, for luggage and padding.
+function soft(g, material, w, h, d, x, y, z, r = 0.04) {
+  const shape = new THREE.Shape(), a = w / 2 - r, b = h / 2 - r;
+  shape.absarc(a, b, r, 0, Math.PI / 2);
+  shape.absarc(-a, b, r, Math.PI / 2, Math.PI);
+  shape.absarc(-a, -b, r, Math.PI, Math.PI * 1.5);
+  shape.absarc(a, -b, r, Math.PI * 1.5, Math.PI * 2);
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: d - r, bevelThickness: r / 2, bevelSize: r / 3, bevelSegments: 4, curveSegments: 6 });
+  geo.center();
+  return mesh(geo, material, x, y, z, g);
+}
+
 function buildBike() {
   const root = new THREE.Group(), lean = new THREE.Group(), wheels = [];
   root.add(lean);
+  const std = (color, roughness, metalness = 0, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra });
+  const gloss = color => new THREE.MeshPhysicalMaterial({ color, roughness: 0.32, metalness: 0.55, clearcoat: 1, clearcoatRoughness: 0.08 });
+  const weave = noiseMap(128, 2600);
+  weave.repeat.set(3, 3);
+  const cloth = color => std(color, 0.92, 0, { bumpMap: weave, bumpScale: 0.6 });
+  const chrome = std(0xdfe2e6, 0.14, 1), alloy = std(0x8d9198, 0.38, 0.95), black = std(0x141416, 0.55, 0.5);
+  const rubber = std(0x0c0c0d, 0.95), leather = std(0x1b1512, 0.7, 0, { bumpMap: weave, bumpScale: 0.4 });
+  const paint = gloss(0x0f4a35), jacket = cloth(0xc75410), denim = cloth(0x243250), canvas = cloth(0x4d3a24);
+  const lamp = (color, glow) => std(color, 0.25, 0, { emissive: color, emissiveIntensity: glow });
+
   for (const z of [0.78, -0.82]) {
     const wheel = new THREE.Group();
-    wheel.position.set(0, 0.36, z);
-    mesh(new THREE.TorusGeometry(0.29, 0.085, 12, 30), mat(0x121212, 0.95), 0, 0, 0, wheel).rotation.y = Math.PI / 2;
-    for (let i = 0; i < 6; i++) box(wheel, 0x9a9da3, 0.02, 0.46, 0.025, 0, 0, 0, 0.3, 0.9).rotation.x = i * Math.PI / 6;
+    wheel.position.set(0, 0.375, z);
+    const side = (m) => { m.rotation.y = Math.PI / 2; return m; };
+    side(mesh(new THREE.TorusGeometry(0.29, 0.085, 20, 56), rubber, 0, 0, 0, wheel));
+    const part = new THREE.Object3D();
+    const tread = new THREE.InstancedMesh(new THREE.BoxGeometry(0.13, 0.014, 0.028), rubber, 36);
+    for (let i = 0; i < 36; i++) {
+      const a = i / 36 * Math.PI * 2;
+      part.position.set(0, Math.cos(a) * 0.372, Math.sin(a) * 0.372);
+      part.rotation.set(a, 0, 0);
+      part.updateMatrix();
+      tread.setMatrixAt(i, part.matrix);
+    }
+    wheel.add(tread);
+    side(mesh(new THREE.TorusGeometry(0.212, 0.018, 12, 48), chrome, 0, 0, 0, wheel));
+    const spokes = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.0045, 0.0045, 1, 5), chrome, 24), up = new THREE.Vector3(0, 1, 0);
+    for (let i = 0; i < 24; i++) {
+      const a = i / 24 * Math.PI * 2, from = new THREE.Vector3(i % 2 ? 0.045 : -0.045, 0, 0);
+      const dir = new THREE.Vector3(0, Math.cos(a) * 0.21, Math.sin(a) * 0.21).sub(from);
+      part.position.copy(from).addScaledVector(dir, 0.5);
+      part.quaternion.setFromUnitVectors(up, dir.clone().normalize());
+      part.scale.set(1, dir.length(), 1);
+      part.updateMatrix();
+      spokes.setMatrixAt(i, part.matrix);
+    }
+    wheel.add(spokes);
+    mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.15, 20), alloy, 0, 0, 0, wheel).rotation.z = Math.PI / 2;
+    mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.012, 32), alloy, 0.075, 0, 0, wheel).rotation.z = Math.PI / 2; // brake disc
     lean.add(wheel);
     wheels.push(wheel);
-    rod(lean, 0x777b82, [0.12, 0.36, z], [0.1, 0.92, z * 0.62], 0.03, 0.3, 0.9);
-    rod(lean, 0x777b82, [-0.12, 0.36, z], [-0.1, 0.92, z * 0.62], 0.03, 0.3, 0.9);
+    // mudguard hugging the top of the tyre
+    const guard = mesh(new THREE.TorusGeometry(0.425, 0.028, 10, 36, Math.PI * 0.62), paint, 0, 0.375, z, lean);
+    guard.rotation.order = "YXZ";
+    guard.rotation.set(0, Math.PI / 2, Math.PI * 0.19);
+    guard.scale.z = 3;
   }
-  box(lean, 0x26272b, 0.32, 0.34, 0.6, 0, 0.55, -0.05, 0.4, 0.7);             // engine
-  ball(lean, 0x1f4d3a, 0.24, 0, 0.93, -0.28, 0.25, 0.6).scale.set(0.95, 0.8, 1.5); // tank
-  box(lean, 0x17171a, 0.3, 0.12, 0.72, 0, 0.9, 0.24);                          // seat
-  box(lean, 0x1f4d3a, 0.26, 0.12, 0.3, 0, 0.82, 0.72, 0.3, 0.5);               // tail
-  mesh(new THREE.BoxGeometry(0.16, 0.08, 0.04), mat(0xff2a1a, 0.4, 0, { emissive: 0xff1500, emissiveIntensity: 1.4 }), 0, 0.95, 0.89, lean);
-  const plate = canvasTexture(128, 64, g => {
-    g.fillStyle = "#f2f2f2"; g.fillRect(0, 0, 128, 64);
-    g.fillStyle = "#111"; g.font = "700 30px Arial"; g.textAlign = "center"; g.fillText("JC 2024", 64, 43);
-  });
-  mesh(new THREE.PlaneGeometry(0.28, 0.14), new THREE.MeshBasicMaterial({ map: plate }), 0, 0.82, 1.14, lean);
-  for (const side of [-1, 1]) {
-    box(lean, 0x5b4129, 0.18, 0.3, 0.46, side * 0.27, 0.66, 0.55, 0.95);       // saddlebags
-    box(lean, 0x2e1f12, 0.19, 0.05, 0.47, side * 0.27, 0.76, 0.55);
-    rod(lean, 0x2b2b30, [side * 0.12, 0.98, -0.55], [side * 0.4, 1.1, -0.45], 0.025, 0.4, 0.8); // handlebar
-    ball(lean, 0x8f9298, 0.05, side * 0.42, 1.24, -0.52, 0.2, 1);              // mirror
-  }
-  box(lean, 0xb3261e, 0.1, 0.28, 0.24, 0.42, 0.7, 0.55, 0.5);                  // jerrycan
-  rod(lean, 0xb9bcc2, [-0.2, 0.42, -0.1], [-0.24, 0.45, 0.95], 0.065, 0.25, 1); // exhaust
-  ball(lean, 0xfff3cc, 0.11, 0, 0.98, -0.72);                                  // headlight
 
-  // rider
-  rod(lean, 0x23262f, [0, 1.02, 0.22], [0, 1.45, 0], 0.19);                    // torso
-  rod(lean, 0xd9661c, [0, 1.2, 0.17], [0, 1.45, 0.04], 0.195);                 // jacket
-  box(lean, 0xdfe6ee, 0.36, 0.035, 0.03, 0, 1.34, 0.29, 0.2, 0.8);             // reflective strip
-  box(lean, 0x3b2a1b, 0.26, 0.28, 0.14, 0, 1.3, 0.3);                          // backpack
-  for (const side of [-1, 1]) {
-    rod(lean, 0xd9661c, [side * 0.2, 1.46, 0], [side * 0.34, 1.24, -0.2], 0.075);
-    rod(lean, 0x23262f, [side * 0.34, 1.24, -0.2], [side * 0.36, 1.1, -0.46], 0.06);
-    ball(lean, 0x101012, 0.065, side * 0.36, 1.1, -0.47);
-    rod(lean, 0x2a3348, [side * 0.12, 0.99, 0.25], [side * 0.26, 0.82, -0.18], 0.095);
-    rod(lean, 0x2a3348, [side * 0.26, 0.82, -0.18], [side * 0.27, 0.4, -0.02], 0.075);
-    box(lean, 0x1a120c, 0.12, 0.12, 0.26, side * 0.27, 0.34, -0.06);
+  for (const s of [-1, 1]) {
+    tube(lean, chrome, [[s * 0.12, 0.375, -0.82], [s * 0.11, 0.82, -0.62], [s * 0.1, 1.06, -0.52]], 0.032); // forks
+    tube(lean, black, [[s * 0.11, 0.9, -0.52], [s * 0.13, 0.72, -0.1], [s * 0.13, 0.76, 0.4], [s * 0.11, 0.86, 0.95]], 0.026); // frame
+    tube(lean, black, [[s * 0.09, 0.9, -0.5], [s * 0.1, 0.45, -0.3], [s * 0.11, 0.4, 0.2], [s * 0.12, 0.72, 0.42]], 0.024);
+    tube(lean, alloy, [[s * 0.11, 0.42, 0.18], [s * 0.12, 0.375, 0.78]], 0.028);              // swing arm
+    tube(lean, chrome, [[s * 0.14, 0.4, 0.74], [s * 0.16, 0.76, 0.52]], 0.022);              // shock
+    for (let i = 0; i < 7; i++) {                                                             // spring
+      mesh(new THREE.TorusGeometry(0.038, 0.009, 8, 16), black, s * (0.144 + i * 0.0024), 0.46 + i * 0.039, 0.705 - i * 0.026, lean).rotation.x = 1.0;
+    }
+    tube(lean, chrome, [[0, 1.08, -0.5], [s * 0.18, 1.12, -0.48], [s * 0.3, 1.17, -0.44], [s * 0.42, 1.14, -0.4]], 0.018);
+    limb(lean, rubber, [s * 0.34, 1.163, -0.428], [s * 0.45, 1.135, -0.39], 0.028, 0.028);     // grips
+    tube(lean, chrome, [[s * 0.25, 1.17, -0.46], [s * 0.36, 1.3, -0.5]], 0.009);
+    mesh(new THREE.SphereGeometry(0.065, 20, 14), chrome, s * 0.37, 1.32, -0.51, lean).scale.set(1.2, 0.75, 0.4);
+    mesh(new THREE.SphereGeometry(0.035, 12, 10), lamp(0xff9a1a, 0.6), s * 0.19, 0.84, 1.02, lean);  // indicators
+    tube(lean, black, [[s * 0.1, 0.84, 0.98], [s * 0.19, 0.84, 1.02]], 0.012);
+    soft(lean, canvas, 0.19, 0.31, 0.46, s * 0.29, 0.66, 0.56, 0.05);                          // saddlebags
+    soft(lean, leather, 0.21, 0.07, 0.48, s * 0.29, 0.83, 0.56, 0.02);
+    for (const dz of [-0.12, 0.14]) soft(lean, black, 0.215, 0.24, 0.035, s * 0.29, 0.72, 0.56 + dz, 0.01);
+    tube(lean, black, [[s * 0.2, 0.86, 0.3], [s * 0.41, 0.86, 0.42], [s * 0.41, 0.6, 0.82], [s * 0.14, 0.8, 0.92]], 0.012); // rack
   }
-  ball(lean, 0xeeeeee, 0.19, 0, 1.73, -0.06, 0.15, 0.3);                       // helmet
-  mesh(new THREE.TorusGeometry(0.188, 0.022, 8, 30), mat(0xd9661c, 0.3), 0, 1.73, -0.06, lean).rotation.y = Math.PI / 2;
 
-  const flames = [-0.24].map(x => {
-    const f = mesh(new THREE.ConeGeometry(0.11, 1, 12, 1, true),
-      new THREE.MeshBasicMaterial({ color: 0x55ccff, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }),
-      x, 0.45, 1.5, lean);
-    f.rotation.x = Math.PI / 2;
-    f.castShadow = false;
-    return f;
+  // engine with cooling fins
+  soft(lean, black, 0.28, 0.2, 0.42, 0, 0.46, -0.02, 0.08);
+  for (const s of [-1, 1]) mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.06, 32), chrome, s * 0.16, 0.46, 0.05, lean).rotation.z = Math.PI / 2;
+  for (let i = 0; i < 8; i++) mesh(new THREE.CylinderGeometry(0.135 - i * 0.004, 0.135 - i * 0.004, 0.014, 28), alloy, 0, 0.58 + i * 0.028, -0.12, lean).scale.z = 1.25;
+
+  // teardrop tank, stepped seat, tail
+  const tank = mesh(new THREE.LatheGeometry([[0.001, -0.34], [0.09, -0.31], [0.17, -0.18], [0.2, 0], [0.165, 0.16], [0.09, 0.3], [0.001, 0.34]]
+    .map(p => new THREE.Vector2(...p)), 36), paint, 0, 0.93, -0.22, lean);
+  tank.rotation.x = Math.PI / 2 - 0.08;
+  tank.scale.set(1.08, 1, 0.82);
+  mesh(new THREE.CylinderGeometry(0.045, 0.05, 0.03, 24), chrome, 0, 1.095, -0.28, lean);
+  soft(lean, leather, 0.27, 0.1, 0.46, 0, 0.9, 0.22, 0.045);
+  soft(lean, leather, 0.23, 0.1, 0.3, 0, 0.94, 0.6, 0.045);
+  soft(lean, paint, 0.22, 0.11, 0.34, 0, 0.83, 0.76, 0.05);
+  soft(lean, chrome, 0.19, 0.09, 0.035, 0, 0.92, 0.95, 0.02);
+  soft(lean, lamp(0xff1a10, 1.6), 0.15, 0.055, 0.03, 0, 0.92, 0.975, 0.012);
+  const plate = canvasTexture(256, 128, g => {
+    g.fillStyle = "#f4f4f4"; g.fillRect(0, 0, 256, 128);
+    g.strokeStyle = "#111"; g.lineWidth = 8; g.strokeRect(6, 6, 244, 116);
+    g.fillStyle = "#111"; g.textAlign = "center"; g.font = "700 44px Arial";
+    g.fillText("LADAKH", 128, 56); g.fillText("JC 2024", 128, 106);
   });
-  return { root, lean, wheels, flames };
+  mesh(new THREE.PlaneGeometry(0.25, 0.125), new THREE.MeshStandardMaterial({ map: plate, roughness: 0.5 }), 0, 0.77, 1.175, lean);
+  soft(lean, gloss(0x9c1f18), 0.1, 0.3, 0.24, 0.45, 0.72, 0.56, 0.03);                        // jerrycan
+  tube(lean, chrome, [[-0.1, 0.62, -0.28], [-0.22, 0.3, -0.2], [-0.23, 0.32, 0.35], [-0.25, 0.4, 0.62]], 0.032); // exhaust
+  limb(lean, chrome, [-0.25, 0.4, 0.6], [-0.27, 0.47, 1.16], 0.062, 0.075);
+  mesh(new THREE.CircleGeometry(0.052, 24), rubber, -0.2715, 0.475, 1.237, lean);
+  // headlamp and screen
+  mesh(new THREE.SphereGeometry(0.12, 28, 20), black, 0, 0.99, -0.7, lean);
+  mesh(new THREE.CircleGeometry(0.095, 28), lamp(0xfff3cc, 0.9), 0, 0.99, -0.825, lean).rotation.y = Math.PI;
+  const screen = mesh(new THREE.SphereGeometry(0.22, 24, 16, Math.PI * 1.2, Math.PI * 0.6, Math.PI * 0.18, Math.PI * 0.3),
+    new THREE.MeshPhysicalMaterial({ color: 0x9db8c8, roughness: 0.05, transparent: true, opacity: 0.35, side: THREE.DoubleSide }), 0, 1.02, -0.5, lean);
+  screen.castShadow = false;
+
+  // rider: hips, tapered torso, jointed limbs, full-face helmet
+  mesh(new THREE.SphereGeometry(0.17, 24, 16), denim, 0, 1.02, 0.25, lean).scale.set(1.05, 0.75, 0.95);
+  const torso = mesh(new THREE.LatheGeometry([[0.001, 0], [0.14, 0.02], [0.145, 0.14], [0.185, 0.3], [0.21, 0.43], [0.17, 0.52], [0.065, 0.57], [0.001, 0.58]]
+    .map(p => new THREE.Vector2(...p)), 32), jacket, 0, 1.0, 0.24, lean);
+  torso.rotation.x = -0.45;
+  torso.scale.z = 0.72;
+  soft(lean, canvas, 0.25, 0.27, 0.13, 0, 1.28, 0.33, 0.06).rotation.x = -0.45;               // backpack
+  soft(lean, black, 0.2, 0.09, 0.14, 0, 1.23, 0.36, 0.03).rotation.x = -0.45;
+  soft(lean, std(0xdfe6ee, 0.15, 0.9), 0.2, 0.022, 0.015, 0, 1.33, 0.385, 0.005).rotation.x = -0.45;
+  for (const s of [-1, 1]) {
+    limb(lean, jacket, [s * 0.19, 1.43, 0.04], [s * 0.34, 1.23, -0.11], 0.085, 0.062);
+    limb(lean, jacket, [s * 0.34, 1.23, -0.11], [s * 0.37, 1.17, -0.35], 0.062, 0.045);
+    mesh(new THREE.SphereGeometry(0.055, 18, 14), leather, s * 0.385, 1.16, -0.41, lean).scale.set(1.15, 0.85, 1.2);
+    limb(lean, denim, [s * 0.11, 1.0, 0.24], [s * 0.24, 0.87, -0.17], 0.105, 0.075);
+    limb(lean, denim, [s * 0.24, 0.87, -0.17], [s * 0.25, 0.47, -0.05], 0.072, 0.055);
+    limb(lean, leather, [s * 0.25, 0.5, -0.05], [s * 0.25, 0.34, -0.03], 0.068, 0.062);       // boots
+    soft(lean, leather, 0.11, 0.09, 0.25, s * 0.25, 0.32, -0.09, 0.04);
+  }
+  limb(lean, black, [0, 1.52, -0.02], [0, 1.62, -0.05], 0.06, 0.055);
+  mesh(new THREE.SphereGeometry(0.17, 40, 30), gloss(0xe9e9ec), 0, 1.71, -0.07, lean).scale.set(1, 1, 1.12);
+  mesh(new THREE.SphereGeometry(0.174, 32, 20, Math.PI * 1.15, Math.PI * 0.7, Math.PI * 0.34, Math.PI * 0.27), std(0x0a1622, 0.05, 1), 0, 1.71, -0.07, lean).scale.set(1, 1, 1.12);
+  const stripe = mesh(new THREE.TorusGeometry(0.171, 0.012, 8, 40, Math.PI), gloss(0xc75410), 0, 1.71, -0.07, lean);
+  stripe.rotation.y = Math.PI / 2;
+  stripe.scale.set(1.12, 1, 2.5);
+
+  const flame = mesh(new THREE.ConeGeometry(0.075, 1, 16, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0x55ccff, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }),
+    -0.27, 0.475, 1.7, lean);
+  flame.rotation.x = Math.PI / 2;
+  flame.castShadow = false;
+  return { root, lean, wheels, flames: [flame] };
 }
 
 function yak() {
@@ -234,7 +349,7 @@ export function createScene(canvas, curveAt, stripLead) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 1500);
-  scene.fog = new THREE.Fog(0xcfe4f4, 70, 620);
+  scene.fog = new THREE.Fog(0xcfe4f4, 140, 1150);
 
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
@@ -244,12 +359,43 @@ export function createScene(canvas, curveAt, stripLead) {
   });
   scene.add(new THREE.Mesh(new THREE.SphereGeometry(900, 32, 16), skyMat));
 
-  const hemi = new THREE.HemisphereLight(0xdcebff, 0x6b5a48, 1.3);
-  const sun = new THREE.DirectionalLight(0xffffff, 2.4);
+  const hemi = new THREE.HemisphereLight(0xdcebff, 0x6b5a48, 0.7);
+  const sun = new THREE.DirectionalLight(0xffffff, 2.6);
   sun.castShadow = true;
   sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.bias = -0.0004;
   Object.assign(sun.shadow.camera, { left: -18, right: 18, top: 22, bottom: -14, far: 90 });
   scene.add(hemi, sun, sun.target);
+
+  // Reflections for paint and chrome come from the same sky.
+  const pmrem = new THREE.PMREMGenerator(renderer), envScene = new THREE.Scene();
+  const envGround = new THREE.MeshBasicMaterial({ color: 0x6b5f52 });
+  envScene.add(new THREE.Mesh(new THREE.SphereGeometry(90, 32, 16), skyMat));
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(90, 32), envGround);
+  floor.rotation.x = -Math.PI / 2; floor.position.y = -8;
+  envScene.add(floor);
+  let envTarget = null;
+
+  // Open ground beyond the road strips, out to the foot of the ranges.
+  const plain = new THREE.Mesh(new THREE.PlaneGeometry(2400, 900), new THREE.MeshStandardMaterial({ roughness: 1 }));
+  plain.rotation.x = -Math.PI / 2; plain.position.set(0, -9, -520);
+  scene.add(plain);
+
+  const puff = canvasTexture(512, 256, (g, w, h) => {
+    for (let i = 0; i < 90; i++) {
+      const x = w * (0.15 + Math.random() * 0.7), y = h * (0.62 - Math.random() * 0.3 * Math.sin(x / w * Math.PI)), r = 18 + Math.random() * 46;
+      const grad = g.createRadialGradient(x, y, 0, x, y, r);
+      grad.addColorStop(0, "rgba(255,255,255,0.32)"); grad.addColorStop(1, "rgba(255,255,255,0)");
+      g.fillStyle = grad; g.fillRect(x - r, y - r, r * 2, r * 2);
+    }
+  });
+  const cloudMat = new THREE.SpriteMaterial({ map: puff, transparent: true, depthWrite: false, fog: false });
+  for (let i = 0; i < 9; i++) {
+    const c = new THREE.Sprite(cloudMat);
+    c.position.set(-640 + i * 160 + hash(i, 1) * 90, 170 + hash(i, 2) * 130, -760);
+    c.scale.set(190 + hash(i, 3) * 170, 70 + hash(i, 4) * 40, 1);
+    scene.add(c);
+  }
 
   /* ribbons: meshes rebuilt each frame so they follow the bends */
   function ribbon(columns, material) {
@@ -281,43 +427,65 @@ export function createScene(canvas, curveAt, stripLead) {
   });
   asphalt.wrapS = asphalt.wrapT = grit.wrapS = grit.wrapT = THREE.RepeatWrapping;
 
-  const surface = map => new THREE.MeshStandardMaterial({ map, roughness: 0.95, vertexColors: true, side: THREE.DoubleSide });
-  const road = ribbon([-HALF, 0, HALF], surface(asphalt));
+  const relief = noiseMap(256, 7000);
+  const surface = (map, bumpScale = 1.4) => new THREE.MeshStandardMaterial({ map, bumpMap: relief, bumpScale, roughness: 0.93, vertexColors: true, side: THREE.DoubleSide });
+  const roadMat = surface(asphalt, 0.6);
+  roadMat.envMapIntensity = 0.15;
+  roadMat.color.set(0xfff1e0);
+  const road = ribbon([-HALF, 0, HALF], roadMat);
   const shoulderMat = surface(grit), groundMat = surface(grit);
   const shoulders = [ribbon([-HALF - 2.2, -HALF], shoulderMat), ribbon([HALF, HALF + 2.2], shoulderMat)];
   const land = [
-    ribbon([-150, -95, -60, -38, -24, -14, -HALF - 2.2], groundMat),
-    ribbon([HALF + 2.2, 14, 24, 38, 60, 95, 150], groundMat)
+    ribbon([-150, -120, -95, -76, -60, -48, -38, -30, -24, -19, -14, -10.5, -HALF - 2.2], groundMat),
+    ribbon([HALF + 2.2, 10.5, 14, 19, 24, 30, 38, 48, 60, 76, 95, 120, 150], groundMat)
   ];
   const water = ribbon([13, 40, 90, 260], new THREE.MeshStandardMaterial({ color: 0x1596ae, roughness: 0.12, metalness: 0.55, side: THREE.DoubleSide }));
   const waterMesh = scene.children[scene.children.length - 1];
 
-  /* distant ranges */
+  /* distant ranges: real 3D ridges with snow settling on the gentler slopes */
   const ranges = [];
-  [[-330, 48, 0], [-450, 92, 1], [-600, 145, 2]].forEach(([z, height, layer]) => {
-    const geo = new THREE.PlaneGeometry(1800, 1, 220, 12);
+  [[-250, 36, 0], [-370, 88, 1], [-520, 160, 2]].forEach(([z, height, layer]) => {
+    const geo = new THREE.PlaneGeometry(2000, 180, 280, 28);
+    geo.rotateX(-Math.PI / 2);
     geo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count * 3), 3));
-    const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true }));
-    m.position.z = z;
+    const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.98, envMapIntensity: 0.4 }));
+    m.position.z = z - 90;
     scene.add(m);
     ranges.push({ m, height, layer });
   });
+  // Folded noise gives sharp crests and gullies.
+  function ridged(x, y) {
+    let sum = 0, amp = 0.55, f = 1;
+    for (let i = 0; i < 5; i++) {
+      const n = 1 - Math.abs(noise(x * f, y * f) * 2 - 1);
+      sum += n * n * amp;
+      amp *= 0.5; f *= 2.15;
+    }
+    return sum;
+  }
   function shapeRanges(theme) {
-    const rockColor = new THREE.Color(theme.rock), snow = new THREE.Color(0xf4f7fb), c = new THREE.Color();
+    const rockColor = new THREE.Color(theme.rock), dark = rockColor.clone().multiplyScalar(0.62);
+    const snow = new THREE.Color(0xf2f6fc), c = new THREE.Color();
     for (const { m, height, layer } of ranges) {
       const p = m.geometry.attributes.position, col = m.geometry.attributes.color;
       for (let i = 0; i < p.count; i++) {
-        const x = p.getX(i), row = Math.floor(i / 221), up = 1 - row / 12;
-        const ridge = height * (0.25 + 1.25 * fbm(x / 130 + layer * 9, layer * 3));
-        const y = ridge * up + (up > 0 ? (fbm(x / 22, row * 1.7 + layer) - 0.5) * height * 0.22 * up : 0);
-        p.setY(i, y - 6);
-        p.setZ(i, (1 - up) * height * 0.9 + (fbm(x / 35, row + layer * 5) - 0.5) * 40);
-        const snowy = y > height * theme.snowLine + (noise(x / 14, row) - 0.5) * height * 0.3;
-        c.copy(snowy ? snow : rockColor).offsetHSL(0, 0, (noise(x / 9, row * 3) - 0.5) * 0.09);
+        const x = p.getX(i), u = (p.getZ(i) + 90) / 180;
+        const envelope = Math.sin(Math.min(1, Math.max(0, 1 - Math.abs(u - 0.5) * 2)) * Math.PI / 2);
+        const peak = 0.35 + 1.1 * fbm(x / 210 + layer * 5, layer * 3.1);
+        p.setY(i, height * envelope * (peak * 0.55 + ridged(x / 95 + layer * 11, p.getZ(i) / 80) * 0.75) - 9);
+      }
+      p.needsUpdate = true;
+      m.geometry.computeVertexNormals();
+      const normal = m.geometry.attributes.normal;
+      for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i), y = p.getY(i), z = p.getZ(i), flat = normal.getY(i);
+        c.copy(dark).lerp(rockColor, noise(x / 17, y / 5 + z / 30));       // strata
+        const line = height * theme.snowLine + (fbm(x / 22, z / 22) - 0.5) * height * 0.45;
+        const cover = Math.min(1, Math.max(0, (y - line) / (height * 0.12))) * Math.min(1, Math.max(0, (flat - 0.38) * 4));
+        c.lerp(snow, cover);
         col.setXYZ(i, c.r, c.g, c.b);
       }
-      p.needsUpdate = col.needsUpdate = true;
-      m.geometry.computeVertexNormals();
+      col.needsUpdate = true;
     }
   }
 
@@ -342,8 +510,21 @@ export function createScene(canvas, curveAt, stripLead) {
   scene.add(dustPoints);
 
   let theme = THEMES[0];
+  const flatColor = new THREE.Color(), cliffColor = new THREE.Color(), groundTint = new THREE.Color();
   const live = new Map();
   let drift = 0;
+
+  // Free the buffers of anything that has left the road.
+  function discard(group) {
+    scene.remove(group);
+    group.traverse(o => {
+      o.geometry?.dispose();
+      for (const material of [o.material].flat()) {
+        const map = material?.map;
+        if (map && map !== truckArt && map !== stripes) { map.dispose(); material.dispose(); }
+      }
+    });
+  }
 
   function stage(i) {
     theme = THEMES[i];
@@ -352,21 +533,38 @@ export function createScene(canvas, curveAt, stripLead) {
     scene.fog.color.set(theme.sky[1]);
     sun.color.set(theme.sun);
     shoulderMat.color.set(theme.shoulder);
-    groundMat.color.set(theme.ground);
+    flatColor.set(theme.ground);
+    cliffColor.set(theme.cliff);
+    plain.material.color.set(theme.ground).multiplyScalar(0.92);
+    envGround.color.set(theme.ground).multiplyScalar(0.6);
+    envTarget?.dispose();
+    envTarget = pmrem.fromScene(envScene, 0.02);
+    scene.environment = envTarget.texture;
     waterMesh.visible = !!theme.lake;
     shapeRanges(theme);
-    for (const m of live.values()) scene.remove(m);
+    for (const m of live.values()) discard(m);
     live.clear();
   }
 
+  let ratio = Math.min(devicePixelRatio || 1, 1.25), slow = 0, average = 1 / 60, ridden = 0;
+  function adapt(dt) {
+    if (!dt || (ridden += dt) < 4) return; // ignore the warm-up
+    average += (dt - average) * 0.05;
+    slow = average > 1 / 34 ? slow + dt : 0;
+    if (slow < 2.5) return;
+    slow = 0; average = 1 / 60;
+    if (ratio > 0.8) { ratio = Math.max(0.8, ratio - 0.35); renderer.setPixelRatio(ratio); }
+  }
+
   function resize(w, h) {
-    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.75));
+    renderer.setPixelRatio(ratio);
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
   }
 
   function render(s, time, dt, calm) {
+    adapt(dt);
     const travelled = s.pos / 100;           // metres
     const base = travelled - (travelled % STEP) - STEP * 3;
 
@@ -392,7 +590,7 @@ export function createScene(canvas, curveAt, stripLead) {
           const i = row * r.columns.length + c;
           p.setXYZ(i, mid + x, height(x, d), -dz);
           uv.setXY(i, uScale ? x / uScale : c / (r.columns.length - 1), d / vScale);
-          if (shade) { const v = shade(x, d); col.setXYZ(i, v, v, v); }
+          if (shade) { const t = shade(x, d); col.setXYZ(i, t.r, t.g, t.b); }
         });
       }
       p.needsUpdate = uv.needsUpdate = col.needsUpdate = true;
@@ -402,11 +600,16 @@ export function createScene(canvas, curveAt, stripLead) {
       const out = Math.abs(x) - HALF - 2.2;
       if (out <= 0) return -0.03;
       if (theme.lake && x > 0) return -0.03 - Math.min(out * 0.18, 2.4);
-      return -0.03 + (fbm(x / 26 + 7, d / 34) - 0.32) * Math.min(out * 0.42, 34);
+      return -0.03 + (fbm(x / 26 + 7, d / 34) - 0.32) * Math.min(out * 0.42, 34) + (noise(x / 5, d / 5) - 0.5) * Math.min(out * 0.12, 1.6);
     };
     fill(road, () => 0, null, 0, 9);
     for (const r of shoulders) fill(r, () => -0.02, null, 3, 3);
-    for (const r of land) fill(r, hills, (x, d) => 0.72 + fbm(x / 11, d / 15) * 0.55, 9, 9);
+    const tint = (x, d) => {
+      const here = hills(x, d), steep = (Math.abs(hills(x + 3, d) - here) + Math.abs(hills(x, d + 3) - here)) / 3;
+      groundTint.copy(flatColor).lerp(cliffColor, Math.min(1, Math.max(0, (steep - 0.18) * 3 + (fbm(x / 7, d / 9) - 0.6) * 1.6)));
+      return groundTint.multiplyScalar(0.8 + fbm(x / 11, d / 15) * 0.42);
+    };
+    for (const r of land) fill(r, hills, tint, 9, 9);
     fill(water, () => -0.7, null, 20, 20);
 
     // Stones and roadside landmarks are pinned to fixed distances along the route.
@@ -434,7 +637,7 @@ export function createScene(canvas, curveAt, stripLead) {
 
     // Milestones, traffic, animals and ramps.
     const wanted = new Set([...s.items, ...s.obstacles]);
-    for (const [o, m] of live) if (!wanted.has(o)) { scene.remove(m); live.delete(o); }
+    for (const [o, m] of live) if (!wanted.has(o)) { discard(m); live.delete(o); }
     for (const o of wanted) {
       const dz = (o.d - s.pos - stripLead) / 100;
       let m = live.get(o);
@@ -460,7 +663,7 @@ export function createScene(canvas, curveAt, stripLead) {
     for (const f of bike.flames) {
       f.visible = s.boosting;
       const len = 0.8 + Math.random() * 0.9;
-      f.scale.y = len; f.position.z = 0.95 + len / 2;
+      f.scale.y = len; f.position.z = 1.24 + len / 2;
     }
     const kicking = s.air === 0 && s.speed > 2500;
     const p = dustGeo.attributes.position;
@@ -489,5 +692,10 @@ export function createScene(canvas, curveAt, stripLead) {
   }
 
   stage(0);
+  // Build the shaders up front so the first seconds of the ride don't stutter.
+  const warm = [yak(), camel(), truck(), rock(), ramp(), milestone("READY")];
+  scene.add(...warm);
+  renderer.compile(scene, camera);
+  warm.forEach(discard);
   return { stage, resize, render };
 }
