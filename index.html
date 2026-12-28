@@ -4,19 +4,20 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Jay Chouksey · Java Backend Developer</title>
-<meta name="description" content="Play STACK STRIKE and unlock Jay Chouksey's skills, experience and projects.">
+<meta name="description" content="Ride through Ladakh and unlock Jay Chouksey's skills, experience and projects.">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<canvas id="arena" aria-label="Shooting range. Click or tap targets to unlock portfolio entries. Use View resume to read everything without playing."></canvas>
+<canvas id="road" aria-label="Motorbike ride through Ladakh. Steer with arrow keys or by holding the left or right side of the screen. Use View resume to read everything without playing."></canvas>
 
 <header id="hud" hidden>
-  <div class="stat"><small>Round</small><b id="hudRound"></b></div>
+  <div class="stat"><small>Stage</small><b id="hudStage"></b></div>
+  <div class="stat"><small>Speed</small><b id="hudSpeed"></b></div>
+  <div class="stat"><small>Altitude</small><b id="hudAlt"></b></div>
   <div class="stat"><small>Score</small><b id="hudScore">0</b></div>
-  <div class="stat"><small>Unlocked</small><b id="hudUnlocked"></b></div>
-  <div class="stat"><small>Ammo</small><b id="hudAmmo"></b></div>
+  <div class="stat"><small>Collected</small><b id="hudUnlocked"></b></div>
   <div class="actions">
-    <button id="reloadBtn" class="btn small">Reload (R)</button>
+    <button id="pauseBtn" class="btn small">Pause (Esc)</button>
     <button id="soundBtn" class="btn small">Sound: on</button>
     <button class="btn small accent" data-open-dossier>View resume</button>
   </div>
@@ -25,15 +26,21 @@
 <div id="feed" role="status" aria-live="polite"></div>
 
 <main id="start" class="screen">
-  <p class="kicker">Pune, India · Operative file</p>
-  <h1>STACK<span>STRIKE</span></h1>
+  <p class="kicker">Zoji La → Pangong Lake</p>
+  <h1>STACK<span>RIDER</span></h1>
   <p class="who">Jay Chouksey <em>Java Backend Developer · 2+ years</em></p>
-  <p class="how">Shoot the targets to unlock my skills, experience, projects and certification. Click or tap to fire.</p>
+  <p class="how">Ride through Ladakh and collect my skills, experience and projects from the road milestones. Dodge the yaks, rocks and trucks.</p>
+  <p class="how"><b>← →</b> steer · <b>↑</b> boost · <b>↓</b> brake · on a phone, hold the left or right side</p>
   <div class="row">
-    <button id="playBtn" class="btn big accent">Play</button>
+    <button id="playBtn" class="btn big accent">Start ride</button>
     <button class="btn big" data-open-dossier>View resume</button>
   </div>
 </main>
+
+<section id="paused" class="screen" hidden>
+  <h2>Chai break</h2>
+  <button id="resumeBtn" class="btn big accent">Resume ride</button>
+</section>
 
 <section id="debrief" class="screen" hidden>
   <p class="kicker" id="debriefKicker"></p>
